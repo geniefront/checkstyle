@@ -1,0 +1,134 @@
+diff --git a/workshop/sleep-check/config/sleep-check.xml b/workshop/sleep-check/config/sleep-check.xml
+index 9f86749cc39fd229327c8e709fede6165d281475..6c201d7f51d0d5e865086e8a6326fcbaab9ad603 100644
+--- a/workshop/sleep-check/config/sleep-check.xml
++++ b/workshop/sleep-check/config/sleep-check.xml
+@@ -4,6 +4,8 @@
+     "https://checkstyle.org/dtds/configuration_1_3.dtd">
+ <module name="Checker">
+   <module name="TreeWalker">
+-    <module name="workshop.checks.SleepInTestCheck"/>
++    <module name="workshop.checks.SleepInTestCheck">
++      <property name="allowUpToMillis" value="25"/>
++    </module>
+   </module>
+ </module>
+diff --git a/workshop/sleep-check/src/main/java/workshop/checks/SleepInTestCheck.java b/workshop/sleep-check/src/main/java/workshop/checks/SleepInTestCheck.java
+index 2295a0c5ff33f112a24c14914cdb7468adfa17e3..244fa7ff9cdf76075263a6a5110066b6a6bd2ed5 100644
+--- a/workshop/sleep-check/src/main/java/workshop/checks/SleepInTestCheck.java
++++ b/workshop/sleep-check/src/main/java/workshop/checks/SleepInTestCheck.java
+@@ -1,6 +1,7 @@
+ package workshop.checks;
+ 
+ import java.util.Set;
++import java.util.concurrent.TimeUnit;
+ 
+ import com.puppycrawl.tools.checkstyle.StatelessCheck;
+ import com.puppycrawl.tools.checkstyle.api.AbstractCheck;
+@@ -17,6 +18,16 @@ public final class SleepInTestCheck extends AbstractCheck {
+             "RepeatedTest", "org.junit.jupiter.api.RepeatedTest",
+             "ParameterizedTest", "org.junit.jupiter.params.ParameterizedTest");
+ 
++    private int allowUpToMillis;
++
++    /** Sets an opt-in exception for constant durations up to the given milliseconds. */
++    public void setAllowUpToMillis(int value) {
++        if (value < 0) {
++            throw new IllegalArgumentException("allowUpToMillis must be non-negative");
++        }
++        allowUpToMillis = value;
++    }
++
+     @Override
+     public int[] getDefaultTokens() {
+         return getRequiredTokens();
+@@ -45,12 +56,55 @@ public final class SleepInTestCheck extends AbstractCheck {
+             return;
+         }
+         final String qualifier = FullIdent.createFullIdent(receiver).getText();
+-        if ((qualifier.equals("Thread") || qualifier.equals("java.lang.Thread"))
+-                && isInsideTest(call)) {
++        final TimeUnit unit = sleepUnit(qualifier);
++        if (unit != null && isInsideTest(call) && !allowed(call, unit)) {
+             log(expression.getLastChild(), MESSAGE);
+         }
+     }
+ 
++    private static TimeUnit sleepUnit(String qualifier) {
++        if (qualifier.equals("Thread") || qualifier.equals("java.lang.Thread")) {
++            return TimeUnit.MILLISECONDS;
++        }
++        final String prefix = qualifier.startsWith("java.util.concurrent.TimeUnit.")
++                ? "java.util.concurrent.TimeUnit." : "TimeUnit.";
++        if (qualifier.startsWith(prefix)) {
++            final String name = qualifier.substring(prefix.length());
++            for (TimeUnit unit : TimeUnit.values()) {
++                if (unit.name().equals(name)) {
++                    return unit;
++                }
++            }
++        }
++        return null;
++    }
++
++    private boolean allowed(DetailAST call, TimeUnit unit) {
++        if (allowUpToMillis == 0) {
++            return false;
++        }
++        final DetailAST args = call.findFirstToken(TokenTypes.ELIST);
++        if (args.getChildCount() != 1) {
++            return false;
++        }
++        final DetailAST first = args.getFirstChild().getFirstChild();
++        if (first == null || (first.getType() != TokenTypes.NUM_INT
++                && first.getType() != TokenTypes.NUM_LONG)) {
++            return false;
++        }
++        final String decimal = first.getText().replaceFirst("[lL]$", "");
++        if (!decimal.matches("0|[1-9][0-9]*")) {
++            return false;
++        }
++        try {
++            final long value = Long.parseLong(decimal);
++            return unit.toNanos(value) <= TimeUnit.MILLISECONDS.toNanos(allowUpToMillis);
++        }
++        catch (NumberFormatException ex) {
++            return false;
++        }
++    }
++
+     private static boolean isIdentifierChain(DetailAST node) {
+         return switch (node.getType()) {
+             case TokenTypes.IDENT -> true;
+diff --git a/workshop/sleep-check/src/test/java/workshop/checks/SleepInTestCheckTest.java b/workshop/sleep-check/src/test/java/workshop/checks/SleepInTestCheckTest.java
+index 2906353a2f04f29a6f1a7dba4be89384b54d2880..5cf837d61cfa1789ba7485ab7ae50429a1ac6bb4 100644
+--- a/workshop/sleep-check/src/test/java/workshop/checks/SleepInTestCheckTest.java
++++ b/workshop/sleep-check/src/test/java/workshop/checks/SleepInTestCheckTest.java
+@@ -53,6 +53,28 @@ final class SleepInTestCheckTest {
+                 """));
+     }
+ 
++    @Test
++    void requiresAProvenDurationWithinTheBudget() throws Exception {
++        final String source = """
++                class Sample {
++                    @Test void waitForService(long timeout) throws Exception {
++                        Thread.sleep(25L);
++                        Thread.sleep(26);
++                        TimeUnit.MICROSECONDS.sleep(25001);
++                        java.util.concurrent.TimeUnit.MILLISECONDS.sleep(25);
++                        TimeUnit.SECONDS.sleep(1);
++                        TimeUnit.DAYS.sleep(9223372036854775807L);
++                        Thread.sleep(timeout);
++                        Thread.sleep(1, 0);
++                        Thread.sleep(0x10);
++                        TimeUnit.NOT_A_UNIT.sleep(1);
++                    }
++                }
++                """;
++        assertEquals(List.of(4, 5, 7, 8, 9, 10, 11), violations(25, source));
++        assertEquals(List.of(3, 4, 5, 6, 7, 8, 9, 10, 11), violations(null, source));
++    }
++
+     private List<Integer> violations(Integer allowance, String source) throws Exception {
+         final Path file = Files.writeString(temp.resolve("Sample.java"), source);
+         final var policy = new DefaultConfiguration(Checker.class.getName());

@@ -1,0 +1,57 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Checkstyle: test rule",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        ".workshop/java-run.sh",
+        "test"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Checkstyle: inspect AST",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        ".workshop/java-run.sh",
+        "ast"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Checkstyle: audit fixture",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        ".workshop/java-run.sh",
+        "audit"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [
+        {
+          "owner": "checkstyle-workshop",
+          "fileLocation": "absolute",
+          "pattern": {
+            "regexp": "^\\[(ERROR|WARN|INFO)\\] (.*\\.java):(\\d+):(\\d+): (.+)$",
+            "severity": 1,
+            "file": 2,
+            "line": 3,
+            "column": 4,
+            "message": 5
+          }
+        }
+      ]
+    }
+  ]
+}
