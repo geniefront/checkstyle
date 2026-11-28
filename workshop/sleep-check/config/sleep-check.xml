@@ -3,5 +3,6 @@
 <module name="Checker">
     <module name="TreeWalker">
         <module name="workshop.checks.SleepInTestCheck" />
+        <property name="allowUpToMillis" value="25" />
     </module>
 </module>

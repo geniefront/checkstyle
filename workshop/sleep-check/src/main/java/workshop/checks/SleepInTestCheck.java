@@ -1,6 +1,7 @@
 package workshop.checks;
 
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import com.puppycrawl.tools.checkstyle.api.AbstractCheck;
 import com.puppycrawl.tools.checkstyle.api.TokenTypes;
@@ -10,6 +11,7 @@ import com.puppycrawl.tools.checkstyle.api.FullIdent;
 
 @StatelessCheck
 public final class SleepInTestCheck extends AbstractCheck {
+
     private static final String MESSAGE = "sleep.in.test";
     private static final Set<String> TEST_ANNOTATIONS = Set.of(
             "Test",
@@ -19,6 +21,17 @@ public final class SleepInTestCheck extends AbstractCheck {
             "org.junit.jupiter.api.RepeatedTest",
             "ParameterizedTest",
             "org.junit.jupiter.api.ParameterizedTest");
+    private int allowUpToMillis;
+
+    /**
+     * Sets an opt-in exception for constant durations up to the given milliseconds.
+     */
+    public void setAllowUpToMillis(int value) {
+        if (value < 0) {
+            throw new IllegalArgumentException("value must be non-negative");
+        }
+        allowUpToMillis = value;
+    }
 
     @Override
     public int[] getDefaultTokens() {
@@ -44,20 +57,62 @@ public final class SleepInTestCheck extends AbstractCheck {
             return;
         }
         final DetailAST reciever = expression.getFirstChild();
-        if (!isIdentifier(reciever)) {
+        if (!isIdentifierChain(reciever)) {
             return;
         }
         final String qualifier = FullIdent.createFullIdent(reciever).getText();
-        if ((qualifier.equals("Thread") || qualifier.equals("java.lang.Thread"))
-                && isInsideTest(call)) {
+        final TimeUnit unit = sleepUnit(qualifier);
+        if (unit != null && isInsideTest(call) && !allowed(call, unit)) {
             log(expression.getLastChild(), MESSAGE);
         }
     }
 
-    private static boolean isIdentifier(DetailAST node) {
+    private static TimeUnit sleepUnit(String qualifier) {
+        if (qualifier.equals("Thread") || qualifier.equals("java.lang.Thread")) {
+            return TimeUnit.MILLISECONDS;
+        }
+        final String prefix = qualifier.startsWith("java.util.concurrent.TimeUnit.")
+                ? "java.util.concurrent.TimeUnit."
+                : "TimeUnit.";
+        if (qualifier.startsWith(prefix)) {
+            final String name = qualifier.substring(prefix.length());
+            for (TimeUnit unit : TimeUnit.values()) {
+                if (unit.name().equals(name)) {
+                    return unit;
+                }
+            }
+        }
+        return null;
+    }
+
+    private boolean allowed(DetailAST call, TimeUnit unit) {
+        if (allowUpToMillis == 0) {
+            return false;
+        }
+        final DetailAST args = call.findFirstToken(TokenTypes.ELIST);
+        if (args.getChildCount() != 1) {
+            return false;
+        }
+        final DetailAST arg = args.getFirstChild().getFirstChild();
+        if (arg == null || (arg.getType() != TokenTypes.NUM_INT && arg.getType() != TokenTypes.NUM_LONG)) {
+            return false;
+        }
+        final String decimal = arg.getText().replaceFirst("[lL]$", "");
+        if (!decimal.matches("0|[1-9][0-9]*")) {
+            return false;
+        }
+        try {
+            final long value = Long.parseLong(decimal);
+            return unit.toNanos(value) <= TimeUnit.MILLISECONDS.toNanos(allowUpToMillis);
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    private static boolean isIdentifierChain(DetailAST node) {
         return switch (node.getType()) {
             case TokenTypes.IDENT -> true;
-            case TokenTypes.DOT -> isIdentifier(node.getLastChild())
+            case TokenTypes.DOT -> isIdentifierChain(node.getLastChild())
                     && node.getLastChild().getType() == TokenTypes.IDENT;
             default -> false;
         };

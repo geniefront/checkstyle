@@ -8,6 +8,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import com.puppycrawl.tools.checkstyle.TreeWalker;
+import com.google.common.annotations.VisibleForTesting;
 import com.puppycrawl.tools.checkstyle.Checker;
 import com.puppycrawl.tools.checkstyle.DefaultConfiguration;
 import com.puppycrawl.tools.checkstyle.api.AuditListener;
@@ -24,7 +25,7 @@ final class SleepInTestCheckTest {
                     @org.junit.jupiter.api.Test void receipt() throws Exception {
                         Thread.sleep(200);
                         java.lang.Thread.sleep(300);
-                        clock.sleep(100;
+                        clock.sleep(100);
                         Runnable.action = new Runnable() {
                             @Override public void run() {}
                         };
@@ -48,6 +49,28 @@ final class SleepInTestCheckTest {
                     @ParameterizedTest void matrix() throws Exception { Thread.sleep(5); }
                 }
                 """));
+    }
+
+    @Test
+    void requiresAProvenDurationWithinTheBuget() throws Exception {
+        final String source = """
+                class Sample {
+                    @Test void waitForService(long timeout) throws Exception {
+                        Thread.sleep(25L);
+                        Thread.sleep(26);
+                        TimeUnit.MICROSECONDS.sleep(250001);
+                        java.util.concurrent.TimeUnit.MILLISECONDS.sleep(25);
+                        TimeUnit.SECONDS.sleep(1);
+                        TimeUnit.DAYS.sleep(9223372036854775807L);
+                        Thread.sleep(timeout);
+                        Thread.sleep(1, 0);
+                        Thread.sleep(0x10);
+                        TimeUnit.NOT_A_UNIT.sleep(1);
+                    }
+                }
+                """;
+        assertEquals(List.of(4, 5, 7, 8, 9, 10, 11), violations(25, source));
+        assertEquals(List.of(3, 4, 5, 6, 7, 8, 9, 10, 11), violations(null, source));
     }
 
     private List<Integer> violations(Integer allowance, String source) throws Exception {
